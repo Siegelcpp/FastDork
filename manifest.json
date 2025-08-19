@@ -1,5 +1,5 @@
 {
-    "manifest_version": 2,
+    "manifest_version": 3,
 
     "name": "FastDork",
     "description": "Google and Github Dork tool",
@@ -12,14 +12,10 @@
     },
 
     "background": {
-        "scripts": [
-            "Script/jquery-3.5.1.min.js",
-            "Script/FastDork.js"
-        ],
-        "persistent": false
+        "service_worker": "Script/background.js"
     },
 
-    "browser_action": {
+    "action": {
         "default_icon": "img/icon.png",
         "default_popup": "FastDork.html",
         "default_title": "FastDork"
@@ -27,6 +23,11 @@
 
     "permissions": [
         "activeTab",
-        "clipboardRead"
-    ]
+        "clipboardRead",
+        "scripting",
+        "storage"
+    ],
+    "content_security_policy": {
+        "extension_pages": "script-src 'self'; object-src 'self';"
+    }
 }

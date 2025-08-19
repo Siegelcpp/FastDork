@@ -1,4 +1,4 @@
-document.addEventListener('DOMContentLoaded', function() {
+document.addEventListener('DOMContentLoaded', async function() {
 
     tabStructure();
 
@@ -80,6 +80,17 @@ document.addEventListener('DOMContentLoaded', function() {
         'test.example.com'
     ];
 
+    // Listen for storage changes to update UI in real-time
+    chrome.storage.onChanged.addListener(function(changes, namespace) {
+        if (namespace === 'local' && changes.DATA_RESULT) {
+            const data = changes.DATA_RESULT.newValue;
+            if (data) {
+                fillListInput(data, true);
+                chrome.storage.local.remove('DATA_RESULT');
+            }
+        }
+    });
+
     function tabStructure() {
         const tabs = document.getElementById('icetab-container').children;
         const tabContents = document.getElementById('icetab-content').children;
@@ -147,16 +158,6 @@ document.addEventListener('DOMContentLoaded', function() {
         extractUrlFromString();
     });
 
-    function listener(key,value){
-        if (value) {
-            localStorage.setItem(key, value);
-        }
-    }
-
-    chrome.extension.onMessage.addListener(function(request) {
-        listener('DATA_RESULT',request.dataResult);
-    });
-
     function validateBtn(div, reset) {
         if (reset) {
             $(div).css({border: "1px solid #4CAF50", color: "#4CAF50"});
@@ -165,65 +166,60 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     }
 
-    function getDataFromImportURL(url,textBtn,tab,autoSave,key){
-        if (tabUrl.indexOf(url) > -1) {
-
-            if (key){changeSelectTab2(key);}
+    async function getDataFromImportURL(url, textBtn, tab, autoSave, key) {
+        if (tab.url.indexOf(url) > -1) {
+            if (key) { await changeSelectTab2(key); }
 
             importBtn.text(textBtn);
             importBtn.css("display", "inline-block");
             importBtn.prop('title', 'Auto save : ' + autoSave);
             showDorkList();
 
-            importBtn.click(function() {
-                if (key){saveSelectTab2(key);}
+            importBtn.off('click').on('click', async function() {
+                if (key) { await saveSelectTab2(key); }
                 const checkList = parseInt(listTab2.val());
                 if (checkList === 0) {
                     msgError.text("You forgot to select list !").show();
                 } else {
                     msgError.hide();
-                    chrome.tabs.executeScript(tab.ib,{
-                            file: 'Script/getData.js'
-                        },function() {
-                            getDataFromLocalStorage(autoSave);
-                        }
-                    );
+                    await chrome.scripting.executeScript({
+                        target: { tabId: tab.id },
+                        files: ['Script/getData.js']
+                    });
+                    await getDataFromStorage(autoSave);
                 }
             });
         }
     }
 
-    function getDataFromLocalStorage(autoSave){
-        const dataLocalStorage = localStorage.getItem("DATA_RESULT");
-        if (dataLocalStorage === null){ //quick fix
-            setTimeout(function () {
-                const lastItem = localStorage.getItem("DATA_RESULT");
-                fillListInput(lastItem,autoSave);
-            }, 1000);
-        } else {
-            fillListInput(dataLocalStorage,autoSave);
+    async function getDataFromStorage(autoSave) {
+        const result = await chrome.storage.local.get("DATA_RESULT");
+        const data = result.DATA_RESULT;
+        if (data) {
+            await fillListInput(data, autoSave);
+            await chrome.storage.local.remove("DATA_RESULT");
         }
     }
 
-    function fillListInput(data,autoSave){
+    async function fillListInput(data, autoSave) {
         payloadInput.val(payloadInput.val() + data.replaceAll(',', '\n'));
         payloadInput.val(payloadInput.val() + "\n");
 
         removeDuplicate();
 
-        if (autoSave){
-            saveToArray();
+        if (autoSave) {
+            await saveToArray();
             validateAnimation("Saved...");
         }
 
         getNumberPayload();
         const resultMinus = parseInt(nbrTab2.text()) - 1;
         nbrTab2.text(resultMinus);
-        localStorage.removeItem("DATA_RESULT");
+        await chrome.storage.local.remove("DATA_RESULT");
     }
 
-    function limitNbrTab(nbr){
-        if (parseInt(nbr) > 20){
+    function limitNbrTab(nbr) {
+        if (parseInt(nbr) > 20) {
             $('#go').hide();
             $('#limit').show();
         } else {
@@ -232,59 +228,59 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     }
 
-    function changeSelectTab2(key){
-        const listTab2Mem = localStorage.getItem("tab2Save-" + key);
+    async function changeSelectTab2(key) {
+        const result = await chrome.storage.local.get("tab2Save-" + key);
+        const listTab2Mem = result["tab2Save-" + key];
         if (listTab2Mem != null) {
-           // listTab2.val(listTab2Mem).trigger('change');
-            $("#list-tab2 option:contains("+listTab2Mem+")").attr('selected', 'selected').trigger('change');
+            $("#list-tab2 option:contains(" + listTab2Mem + ")").attr('selected', 'selected').trigger('change');
         }
     }
 
-    function saveSelectTab2(key){
-        //localStorage.setItem("tab2Save-" + key, listTab2.val());
-        localStorage.setItem("tab2Save-" + key, $( "#list-tab2 option:selected" ).text());
+    async function saveSelectTab2(key) {
+        const data = {};
+        data["tab2Save-" + key] = $("#list-tab2 option:selected").text();
+        await chrome.storage.local.set(data);
     }
 
-    function resetListVal(){
+    function resetListVal() {
         allList.val(0).trigger('change');
     }
 
-    function removeDuplicate(){
-       const data = payloadInput.val();
-       const result = data.split(/\n/g).filter((word, i, arr) => arr.indexOf(word) === i);
-       payloadInput.val(result.join('\n'));
-   }
+    function removeDuplicate() {
+        const data = payloadInput.val();
+        const result = data.split(/\n/g).filter((word, i, arr) => arr.indexOf(word) === i);
+        payloadInput.val(result.join('\n'));
+    }
 
-    chrome.tabs.getSelected(null, function(tab) {
+    chrome.tabs.query({ active: true, currentWindow: true }, async function(tabs) {
+        if (!tabs || tabs.length === 0) return;
+        const tab = tabs[0];
 
-        tabUrl = tab.url;
+        await getDataFromImportURL(urlGoogle, "Import links from Google", tab, true, "goo");
+        await getDataFromImportURL("https://bugcrowd.com/", "Import links from Bugcrowd", tab, false);
+        await getDataFromImportURL("https://github.com/search", "Import links from Github", tab, true, "git");
+        await getDataFromImportURL("https://www.exploit-db.com/google-hacking-database", "Import dorks from Exploit DB", tab, true);
 
-        getDataFromImportURL(urlGoogle,"Import links from Google",tab,true,"goo");
-        getDataFromImportURL("https://bugcrowd.com/","Import links from Bugcrowd",tab,false);
-        getDataFromImportURL("https://github.com/search","Import links from Github",tab,true,"git");
-        getDataFromImportURL("https://www.exploit-db.com/google-hacking-database","Import dorks from Exploit DB",tab,true);
-
-        if (tabUrl.indexOf("programs") > -1) {
-            getDataFromImportURL("https://app.intigriti.com/", "Import links from Intigriti", tab, false);
+        if (tab.url.indexOf("programs") > -1) {
+            await getDataFromImportURL("https://app.intigriti.com/", "Import links from Intigriti", tab, false);
         }
 
-        if (tabUrl.indexOf("?type=team") > -1) {
+        if (tab.url.indexOf("?type=team") > -1) {
             showDorkList();
-            getDataFromImportURL("https://hackerone.com/", "Import links from HackerOne", tab,false);
+            await getDataFromImportURL("https://hackerone.com/", "Import links from HackerOne", tab, false);
         }
-
     });
 
-    payloadInput.focusout(function () {
+    payloadInput.focusout(function() {
         removeEmptyLines();
     });
 
-    function removeEmptyLines(){
+    function removeEmptyLines() {
         payloadInput.val(payloadInput.val().replace(/^\s*[\r\n]/gm, '').replace(/\n+$/, ''));
         getNumberPayload();
     }
 
-    function getNumberPayload(){
+    function getNumberPayload() {
         const lineCount = payloadInput.val().split("\n").length;
         nbrTab2.text(lineCount);
     }
@@ -305,62 +301,61 @@ document.addEventListener('DOMContentLoaded', function() {
         validateBtn("#addpayload", false);
     });
 
-    function checkListName(){
+    function checkListName() {
         const checkRegex = /^[a-zA-Z0-9\-]*$/;
-        if(listNameId.val().match(checkRegex)) {
-            return true;
-        } else {
-            return false;
-        }
+        return listNameId.val().match(checkRegex);
     }
 
-    function addList(listName, payload) {
-        checkListName();
-        if (checkListName() === true){
-            localStorage.setItem(listName, JSON.stringify(payload));
-            validateAnimation();
+    async function addList(listName, payload) {
+        if (checkListName()) {
+            const data = {};
+            data[listName] = JSON.stringify(payload);
+            await chrome.storage.local.set(data);
+            validateAnimation("Saved!");
         } else {
             $("#info").text('Error, remove special characters.').show();
             hideErrorTab3();
+            throw new Error("Invalid list name");
         }
     }
 
-    function exampleBDD() {
-        localStorage.setItem("example", JSON.stringify(0));
-        addList("List-Default", defaultPayloads);
-        addList("List-Recon", reconPayloads);
-        addList("List-Github", githubDork);
-        addList("List-Domain", domainExample);
-        addList("List-Exts", extension);
+    async function exampleBDD() {
+        await chrome.storage.local.set({ "example": JSON.stringify(0) });
+        await addList("List-Default", defaultPayloads);
+        await addList("List-Recon", reconPayloads);
+        await addList("List-Github", githubDork);
+        await addList("List-Domain", domainExample);
+        await addList("List-Exts", extension);
     }
 
-    //example payload
-    const example = JSON.parse(localStorage.getItem("example"));
+    const result = await chrome.storage.local.get("example");
+    const example = result.example ? JSON.parse(result.example) : null;
 
-    if (0 !== example) {
-        exampleBDD();
+    if (example !== 0) {
+        await exampleBDD();
     }
 
-    function optionSave() {
-
+    async function optionSave() {
         const gooChecked = $('#goodork').is(':checked');
         const saveTar = targetTab1.val();
-        //const listVal1 = listTab1.val();
-        const listVal1 = $( "#list-tab1 option:selected" ).text();
+        const listVal1 = $("#list-tab1 option:selected").text();
         const selectMod = selectModTab1.val();
 
-        let saveOption = {};
-        saveOption.GooGit = gooChecked;
-        saveOption.Target = saveTar;
-        saveOption.List = listVal1;
-        saveOption.ModeV = selectMod;
+        let saveOption = {
+            GooGit: gooChecked,
+            Target: saveTar,
+            List: listVal1,
+            ModeV: selectMod,
+        };
 
-        localStorage.setItem("saveOption", JSON.stringify(saveOption));
-        replaceOption();
+        await chrome.storage.local.set({ "saveOption": JSON.stringify(saveOption) });
+        await replaceOption();
     }
 
-    function replaceOption() {
-        const saveOption = JSON.parse(localStorage.getItem("saveOption"));
+    async function replaceOption() {
+        const result = await chrome.storage.local.get("saveOption");
+        if (!result.saveOption) return;
+        const saveOption = JSON.parse(result.saveOption);
 
         if (!saveOption.GooGit) {
             $("#gitdork").prop("checked", true);
@@ -368,71 +363,70 @@ document.addEventListener('DOMContentLoaded', function() {
         }
 
         targetTab1.val(saveOption.Target);
-        //listTab1.val(saveOption.List);
-        $("#list-tab1 option:contains("+saveOption.List+")").attr('selected', 'selected');
+        $("#list-tab1 option:contains(" + saveOption.List + ")").attr('selected', 'selected');
         selectModTab1.val(saveOption.ModeV);
-        nbrList($("#list-tab1 option:selected").text());
-        limitNbrTab( $("#nbr").text());
+        await nbrList($("#list-tab1 option:selected").text());
+        limitNbrTab($('#nbr').text());
     }
 
-    function checkSaveBtn() {
-        const saveTarget = JSON.parse(localStorage.getItem("target-1"));
+    async function checkSaveBtn() {
+        const result = await chrome.storage.local.get("target-1");
+        const saveTarget = result["target-1"] ? JSON.parse(result["target-1"]) : null;
 
         if (saveTarget === 1) {
             $("#tarsav").prop("checked", true);
         }
 
         if ($('input[name=savetarget]').is(':checked')) {
-            replaceOption();
+            await replaceOption();
         }
 
-        $("#tarsav").click(function() {
+        $("#tarsav").click(async function() {
             if ($('input[name=savetarget]').is(':checked')) {
-                localStorage.setItem("target-1", 1);
-                optionSave();
+                await chrome.storage.local.set({ "target-1": 1 });
+                await optionSave();
             } else {
-                localStorage.setItem("target-1", 0);
+                await chrome.storage.local.set({ "target-1": 0 });
             }
         });
     }
 
     function sliceChrAndNbr() {
-            listNameId.keyup(function() {
+        listNameId.keyup(function() {
             let n = $(this).val();
-            if ( n.match("^[a-zA-Z0-9\-]*$") == null ) {
-                $(this).val(n.slice(0,-1));
+            if (n.match("^[a-zA-Z0-9\-]*$") == null) {
+                $(this).val(n.slice(0, -1));
             }
         });
     }
 
     sliceChrAndNbr();
 
-    function createList() {
-        if(!listNameId.val()){
+    async function createList() {
+        if (!listNameId.val()) {
             $("#info").text('Empty List Name').show();
             hideErrorTab3();
         } else {
-            addList("List-" + listNameId.val().toLowerCase(), '');
-            appendListName();
-
+            await addList("List-" + listNameId.val().toLowerCase(), '');
+            await appendListName();
         }
     }
 
-    $("#createlist").click(function() {
-        createList();
+    $("#createlist").click(async function() {
+        await createList();
         resetListVal();
     });
 
-    function hideErrorTab1(){
+    function hideErrorTab1() {
         $("#target").focusin(function() {
             $(this).siblings("#target").hide();
             errorId.hide();
-            targetTab1.css({border: "none", borderBottom: "1px solid #f90"});
-            $("#error").css("display","none");
+            targetTab1.css({ border: "none", borderBottom: "1px solid #f90" });
+            $("#error").css("display", "none");
         });
     }
 
-    function hideErrorTab3(){
+    function hideErrorTab3() {
         $("#listname").focusin(function() {
             $(this).siblings("#listname").hide();
             $("#info").hide();
@@ -440,15 +434,11 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     function getContentFromClipboard() {
-        let result;
-        payloadInput.value = '';
-        payloadInput.select();
-        if (document.execCommand('paste')) {
-            result = payloadInput.value;
-            payloadInput.text(result);
-        }
-        payloadInput.value = '';
-        return result;
+        navigator.clipboard.readText().then(text => {
+            payloadInput.val(text);
+        }).catch(err => {
+            console.error('Failed to read clipboard contents: ', err);
+        });
     }
 
     $("#paste").click(function() {
@@ -458,12 +448,12 @@ document.addEventListener('DOMContentLoaded', function() {
     function resetList() {
         $("#info").replaceWith('<div id="info" class="info">Reset all data ? <button id="resetyes">YES</button><button id="resetno">NO</button></div>').css("margin-top", "9px");
 
-        $("#resetyes").click(function() {
-            localStorage.clear();
-            exampleBDD();
-            validateAnimation();
+        $("#resetyes").click(async function() {
+            await chrome.storage.local.clear();
+            await exampleBDD();
+            validateAnimation("Reset!");
             $("#info").hide();
-            appendListName();
+            await appendListName();
         });
 
         $("#resetno").click(function() {
@@ -475,13 +465,13 @@ document.addEventListener('DOMContentLoaded', function() {
         resetList();
     });
 
-    function deleteList(listName) {
-        window.localStorage.removeItem(listName);
-        appendListName();
+    async function deleteList(listName) {
+        await chrome.storage.local.remove(listName);
+        await appendListName();
         resetListVal();
     }
 
-    $("#deletelist").click(function() {
+    $("#deletelist").click(async function() {
         const valListDel = parseInt(listDel.val());
         if (valListDel === 0) {
             $('#info').show().text('Choose list');
@@ -489,83 +479,84 @@ document.addEventListener('DOMContentLoaded', function() {
                 $('#info').hide();
             });
         } else {
-            deleteList("List-" + $("#listdel option:selected").text());
-            validateAnimation();
+            await deleteList("List-" + $("#listdel option:selected").text());
+            validateAnimation("Deleted!");
         }
     });
 
-    function appendListName() {
-        $(".addopt").replaceWith('');
+    async function appendListName() {
+        $(".addopt").remove();
+        const items = await chrome.storage.local.get(null);
         let x = 0;
-        for (let key in localStorage) {
+        for (let key in items) {
             if (key.indexOf("List-") >= 0) {
                 x++;
-                key = key.replace('List-', '');
-                allList.append('<option class="addopt" value=' + x + '>' + key + '</option>');
+                let displayName = key.replace('List-', '');
+                allList.append('<option class="addopt" value=' + x + '>' + displayName + '</option>');
             }
         }
-        saveList();
+        await saveList();
     }
 
-    function saveList() {
-        const listSave = localStorage.getItem("list-save");
-        if (!listSave === 0) {
-            listTab1.val( localStorage.getItem("list-save"));
+    async function saveList() {
+        const result = await chrome.storage.local.get("list-save");
+        const listSave = result["list-save"];
+        if (listSave) {
+            listTab1.val(listSave);
         }
     }
 
-    appendListName();
-    checkSaveBtn();
+    await appendListName();
+    await checkSaveBtn();
 
     function getListName() {
-        let listNameVal;
-        listNameVal = 'List-' + $( "#list-tab2 option:selected" ).text();
-        return listNameVal;
+        return 'List-' + $("#list-tab2 option:selected").text();
     }
 
-    function saveToArray() {
+    async function saveToArray() {
         removeDuplicate();
         let lines = [];
-            $.each(payloadInput.val().split(/\n/), function(i, line) {
-                if (line) {
-                    lines.push(line);
-                }
-            });
-        addList(getListName(), lines);
+        $.each(payloadInput.val().split(/\n/), function(i, line) {
+            if (line) {
+                lines.push(line);
+            }
+        });
+        await addList(getListName(), lines);
     }
 
     $("#prefix").change(function() {
         msgError.hide();
     });
 
-    function openLink(id,url){
+    function openLink(id, url) {
         $(id).click(function() {
-            chrome.tabs.create({url:url})
+            chrome.tabs.create({ url: url })
         });
     }
 
-    openLink('#version','https://github.com/SKVNDR/FastDork');
-    openLink('#exploit-db','https://www.exploit-db.com/google-hacking-database');
+    openLink('#version', 'https://github.com/SKVNDR/FastDork');
+    openLink('#exploit-db', 'https://www.exploit-db.com/google-hacking-database');
 
-    $("#save").click(function() {
-        if (parseInt(listTab2.val()) === 0){
-            listTab2.css('border','1px solid red');
+    $("#save").click(async function() {
+        if (parseInt(listTab2.val()) === 0) {
+            listTab2.css('border', '1px solid red');
         } else {
             removeEmptyLines();
-            saveToArray();
+            await saveToArray();
             getNumberPayload();
-            validateAnimation();
+            validateAnimation("Saved!");
         }
     });
 
-    function getData(listName) {
-        let storedNames = JSON.parse(localStorage.getItem(listName));
+    async function getData(listName) {
+        const result = await chrome.storage.local.get(listName);
+        const storedNames = result[listName] ? JSON.parse(result[listName]) : [];
         let dataList = storedNames.toString().replace(/\,/g, "\n");
         payloadInput.val(dataList);
     }
 
-    function errorMsgTab1(msg){
-        errorId.text(msg).css("display","block");
+    function errorMsgTab1(msg) {
+        errorId.text(msg).css("display", "block");
         targetTab1.css("border", "1px solid red");
         $("#error").css("background", "#b71c1cc9");
         hideErrorTab1();
@@ -575,101 +566,83 @@ document.addEventListener('DOMContentLoaded', function() {
         let dmnTarget = targetTab1.val();
         let replaceTarget = target.replace('*replace*', domain);
 
-        if (choice) {
-            //google dork
+        if (choice) { //google dork
             if (oneDork) {
                 dmnTarget = targetTab1.val();
                 replaceTarget = dmnTarget.replace('*replace*', target);
-
                 if (dmnTarget.indexOf("*replace*") >= 0) {
-                    // google one dork
-                    chrome.tabs.create({
-                         url: urlGoogle + encodeURIComponent(replaceTarget) + '&filter=0'
-                     });
+                    chrome.tabs.create({ url: urlGoogle + encodeURIComponent(replaceTarget) + '&filter=0' });
                 } else {
                     errorMsgTab1('You forgot to add *replace*');
                 }
             } else {
-                // Google one domain
                 if (dmnTarget.indexOf("*replace*") >= 0) {
                     errorMsgTab1('Remove *replace* and select list with strings');
                 } else {
-                    chrome.tabs.create({
-                        url: urlGoogle + encodeURIComponent(replaceTarget) + '&filter=0'
-                    });
+                    chrome.tabs.create({ url: urlGoogle + encodeURIComponent(replaceTarget) + '&filter=0' });
                 }
             }
-        } else {
-            // github dork
+        } else { // github dork
             if (oneDork) {
                 dmnTarget = targetTab1.val();
                 if (dmnTarget.indexOf("*replace*") >= 0) {
-                    // github one dork
                     replaceTarget = dmnTarget.replace('*replace*', target);
-                    chrome.tabs.create({
-                        url: urlGithub + encodeURIComponent(replaceTarget) + '&type=Code'
-                    });
+                    chrome.tabs.create({ url: urlGithub + encodeURIComponent(replaceTarget) + '&type=Code' });
                 } else {
                     errorMsgTab1('You forgot to add *replace*');
                 }
             } else {
-                // github one domain
                 if (dmnTarget.indexOf("*replace*") >= 0) {
                     errorMsgTab1('Remove *replace* and select list with strings');
                 } else {
-                    chrome.tabs.create({
-                        url: urlGithub + encodeURIComponent(replaceTarget) + '&type=Code'
-                    });
+                    chrome.tabs.create({ url: urlGithub + encodeURIComponent(replaceTarget) + '&type=Code' });
                 }
             }
         }
     }
 
-    function payloadDork(domain, listName, choice, oneDork) {
-        const listNameValTab1 = 'List-' + $( "#list-tab1 option:selected" ).text();
-        const storedNames = JSON.parse(localStorage.getItem(listNameValTab1));
+    async function payloadDork(domain, listName, choice, oneDork) {
+        const listNameValTab1 = 'List-' + $("#list-tab1 option:selected").text();
+        const result = await chrome.storage.local.get(listNameValTab1);
+        const storedNames = result[listNameValTab1] ? JSON.parse(result[listNameValTab1]) : [];
 
         $.each(storedNames, function(index, value) {
             tabDork(domain, value, choice, oneDork);
         });
     }
 
-    function nbrList(listName) {
+    async function nbrList(listName) {
         listName = "List-" + listName;
-        const storedNames = JSON.parse(localStorage.getItem(listName));
-        if (parseInt(listTab1.val()) === 0){
+        const result = await chrome.storage.local.get(listName);
+        const storedNames = result[listName] ? JSON.parse(result[listName]) : [];
+        if (parseInt(listTab1.val()) === 0) {
             $("#nbr").text('0');
         } else {
             $("#nbr").text(storedNames.length);
         }
     }
 
-    listTab2.change(function() {
+    listTab2.on('change', async function() {
         msgError.hide();
-        listTab2.css('border','1px solid #666');
+        listTab2.css('border', '1px solid #666');
         $("#addpayload").css("margin-top", "5px");
         const listDorkAdd = parseInt(listTab2.val());
-        if (listDorkAdd === 0){
+        if (listDorkAdd === 0) {
             clearPayloadInput();
         } else {
-            getListName(listDorkAdd);
-            getData(getListName());
+            const listName = getListName();
+            await getData(listName);
             getNumberPayload();
         }
     });
 
     function copyToClipBoard() {
-        try {
-            const txt = payloadInput.val();
-            const $temp = $("<textarea>");
-            $("body").append($temp);
-            $temp.val(txt).select();
-            const retVal = document.execCommand("copy");
-            console.log('Copy to clipboard returns: ' + retVal);
-            $temp.remove();
-        } catch (err) {
-            console.log('Error while copying to clipboard: ' + err);
-        }
+        const txt = payloadInput.val();
+        navigator.clipboard.writeText(txt).then(() => {
+            console.log('Copy to clipboard successful');
+        }).catch(err => {
+            console.error('Error while copying to clipboard: ', err);
+        });
     }
 
     $("#clipboard").click(function() {
@@ -677,7 +650,7 @@ document.addEventListener('DOMContentLoaded', function() {
         validateAnimation("Saved in clipboard");
     });
 
-    function clearPayloadInput(){
+    function clearPayloadInput() {
         payloadInput.val('');
         nbrTab2.text('0');
     }
@@ -687,9 +660,8 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 
     function selectMod() {
-        let selectModVal = $('#select-mod option:selected').val();
         selectModTab1.change(function() {
-            selectModVal = parseInt($('#select-mod option:selected').val());
+            let selectModVal = parseInt($('#select-mod option:selected').val());
             if (selectModVal === 1) {
                 targetTab1.attr("placeholder", "ex:Site:*replace* inurl:..");
             } else {
@@ -700,15 +672,15 @@ document.addEventListener('DOMContentLoaded', function() {
 
     selectMod();
 
-    listTab1.change(function() {
+    listTab1.on('change', async function() {
         $(".alert").hide();
         listTab1.css("border", "1px solid #666");
         let listNbr = $("#list-tab1 option:selected").text();
-        nbrList(listNbr);
+        await nbrList(listNbr);
         limitNbrTab($('#nbr').text());
     });
 
-    function getDataOpenTabs(){
+    async function getDataOpenTabs() {
         let dmnTarget = targetTab1.val();
         let list = parseInt(listTab1.val());
         let selMod = parseInt($("#select-mod").val());
@@ -718,7 +690,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 errorId.text('List not set !').show();
                 listTab1.css("border", "1px solid red");
             } else {
-                payloadDork(dmnTarget, list, $('#goodork').is(':checked'), selMod);
+                await payloadDork(dmnTarget, list, $('#goodork').is(':checked'), selMod);
             }
         } else {
             errorId.text('Empty value !').show();
@@ -727,7 +699,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     }
 
-    $("#go").click(function() {
-        getDataOpenTabs();
+    $("#go").click(async function() {
+        await getDataOpenTabs();
     });
 });
